@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (ProductViewSet, OrderViewSet, ContactViewSet, DeliveryViewSet, 
                     CartViewSet, AuthView, UserProfileView, AnalyticsViewSet, 
                     AdminLoginView, AdminLogoutView, AdminLogoutAllView, ChangePasswordView,
-                    HealthCheckView)
+                    HealthCheckView, LocationListView)
 from .sitemap import sitemap_products_view
 
 router = DefaultRouter(trailing_slash=False)
@@ -16,6 +16,8 @@ router.register(r'analytics', AnalyticsViewSet, basename='analytics')
 urlpatterns = [
     path('health', HealthCheckView.as_view(), name='api_health'),
     path('health/', HealthCheckView.as_view(), name='api_health_slash'),
+    path('locations', LocationListView.as_view(), name='api_locations'),
+    path('locations/', LocationListView.as_view(), name='api_locations_slash'),
     path('', include(router.urls)),
     
     # Cart custom paths
