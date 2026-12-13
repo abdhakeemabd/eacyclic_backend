@@ -17,6 +17,7 @@ from django.conf import settings
 from .models import Product, Order, Contact, UserProfile, Cart, CartItem, Delivery, OTPToken
 from .serializers import (ProductSerializer, OrderSerializer, ContactSerializer,
                           UserSerializer, CartSerializer, CartItemSerializer, DeliverySerializer)
+from .india_locations import get_india_locations
 from .emails import (
     dispatch_otp_email_async,
     dispatch_order_confirmation_email_async,
@@ -94,6 +95,21 @@ class HealthCheckView(views.APIView):
             ),
         })
         response['Cache-Control'] = 'no-store'
+        return response
+
+
+# --- INDIA DELIVERY LOCATIONS (States, Districts, Cities) ---
+class LocationListView(views.APIView):
+    """Serve India-only states, districts, and cities for delivery address selectors."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        state = request.query_params.get('state', '')
+        district = request.query_params.get('district', '')
+        data = get_india_locations(state_name=state, district_name=district)
+        response = Response(data)
+        response['Cache-Control'] = 'public, max-age=86400'
         return response
 
 

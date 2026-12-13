@@ -32,6 +32,21 @@ class StoreWorkflowTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data['status'], 'ok')
 
+    def test_india_locations_endpoint(self):
+        resp = self.client.get('/api/locations')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data['country'], 'India')
+        self.assertIn('Kerala', resp.data['states'])
+        self.assertIn('Kozhikode', resp.data['districts_by_state']['Kerala'])
+        self.assertIn('Kochi', resp.data['cities_by_state']['Kerala'])
+
+        state_resp = self.client.get('/api/locations?state=kerala')
+        self.assertEqual(state_resp.status_code, 200)
+        self.assertEqual(state_resp.data['country'], 'India')
+        self.assertEqual(state_resp.data['state'], 'Kerala')
+        self.assertIn('Kozhikode', state_resp.data['districts'])
+        self.assertIn('Kochi', state_resp.data['cities'])
+
     def test_otp_login_sends_email_and_returns_token(self):
         resp = self.client.post('/api/auth/send-otp', {'email': 'buyer@example.com'}, format='json')
         self.assertEqual(resp.status_code, 200)
