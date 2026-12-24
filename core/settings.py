@@ -231,7 +231,7 @@ CORS_ALLOW_CREDENTIALS = True
 
 raw_csrf_origins = config(
     'CSRF_TRUSTED_ORIGINS',
-    default='https://*.onrender.com,http://localhost:8000,http://127.0.0.1:8000,http://localhost:5173,https://eacyclic.com,https://www.eacyclic.com'
+    default='https://*.onrender.com,http://localhost:8000,http://127.0.0.1:8000,http://localhost:8001,http://127.0.0.1:8001,http://localhost:5173,https://eacyclic.com,https://www.eacyclic.com'
 )
 CSRF_TRUSTED_ORIGINS = [o.strip().rstrip('/') for o in raw_csrf_origins.split(',') if o.strip()]
 
