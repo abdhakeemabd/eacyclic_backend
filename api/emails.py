@@ -9,10 +9,11 @@ requests return immediately.
 
 import html
 import threading
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
 
@@ -23,7 +24,7 @@ def _format_currency(amount):
         return f"₹{amount or 0}"
 
 
-def send_eacyclic_email(to_emails, subject, plain_message, html_message, tag="EMAIL"):
+def send_eacyclic_email(to_emails, subject, plain_message, html_message, tag="EMAIL", headers=None):
     """
     Send a transactional email via Resend HTTP API or Django's configured
     email backend. Returns (success: bool, error: str | None).
@@ -31,6 +32,10 @@ def send_eacyclic_email(to_emails, subject, plain_message, html_message, tag="EM
     recipients = [e.strip() for e in (to_emails or []) if e and str(e).strip()]
     if not recipients:
         return False, "No recipient email provided."
+
+    email_headers = {"X-Entity-Ref-ID": uuid.uuid4().hex}
+    if headers:
+        email_headers.update(headers)
 
     resend_api_key = getattr(settings, 'RESEND_API_KEY', '').strip()
     backend_used = getattr(settings, 'EMAIL_BACKEND', '')
@@ -41,37 +46,45 @@ def send_eacyclic_email(to_emails, subject, plain_message, html_message, tag="EM
             import resend
             resend.api_key = resend_api_key
             from_addr = getattr(settings, 'RESEND_FROM_EMAIL', 'Eacyclic <noreply@eacyclic.com>')
-            print(f"[{tag} BG] Sending via Resend API to {recipients} from {from_addr}")
+            print(f"[{tag}] Sending via Resend API to {recipients} from {from_addr}")
             res = resend.Emails.send({
                 "from": from_addr,
                 "to": recipients,
                 "subject": subject,
                 "html": html_message,
                 "text": plain_message,
+                "headers": email_headers,
             })
-            print(f"[{tag} BG] Resend response: {res}")
+            print(f"[{tag}] Resend response: {res}")
             return True, None
         except Exception as exc:
-            print(f"[{tag} BG ERROR] Resend failed: {exc}")
+            print(f"[{tag} ERROR] Resend failed: {exc}")
             # Fall through to Django mail backend only if SMTP credentials exist
             if 'smtp' not in backend_used:
                 return False, str(exc)
 
+    if not is_test_backend and 'console' in backend_used and not getattr(settings, 'DEBUG', False):
+        err = "Email delivery is not configured on the server (missing RESEND_API_KEY or SMTP credentials)."
+        print(f"[{tag} ERROR] {err}")
+        return False, err
+
     from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', None) or 'noreply@eacyclic.com'
     try:
-        print(f"[{tag} BG] Sending via Django backend ({backend_used}) to {recipients}")
-        send_mail(
+        print(f"[{tag}] Sending via Django backend ({backend_used}) to {recipients}")
+        msg = EmailMultiAlternatives(
             subject=subject,
-            message=plain_message,
+            body=plain_message,
             from_email=from_email,
-            recipient_list=recipients,
-            html_message=html_message,
-            fail_silently=False,
+            to=recipients,
+            headers=email_headers,
         )
-        print(f"[{tag} BG] Successfully sent to {recipients}")
+        if html_message:
+            msg.attach_alternative(html_message, "text/html")
+        msg.send(fail_silently=False)
+        print(f"[{tag}] Successfully sent to {recipients}")
         return True, None
     except Exception as exc:
-        print(f"[{tag} BG ERROR] Django send_mail failed: {exc}")
+        print(f"[{tag} ERROR] Django EmailMultiAlternatives failed: {exc}")
         return False, str(exc)
 
 
@@ -127,22 +140,44 @@ def generate_otp_html_email(otp_code):
 </html>"""
 
 
-def dispatch_otp_email_async(email, otp_code):
-    """Send the login OTP email asynchronously."""
-    subject = 'Your Verification Code - Eacyclic'
+def send_otp_email_sync(email, otp_code):
+    """
+    Send the login OTP email synchronously and return (success: bool, error: str | None).
+    Uses the unique OTP code in the subject line so Gmail never buries a resent
+    code inside an older collapsed email thread.
+    """
+    subject = f'{otp_code} is your Eacyclic verification code'
     plain_message = (
-        f'Hello,\n\nYour OTP verification code is: {otp_code}\n\n'
+        f'Hello,\n\nYour Eacyclic verification code is: {otp_code}\n\n'
+        'This code is valid for 5 minutes and replaces any previous codes. '
+        'Do not share this code with anyone.'
+    )
+    html_message = generate_otp_html_email(otp_code)
+    print(f"[OTP DISPATCH] Generated fresh OTP for {email} (Valid for 5 mins)")
+    sent, err = send_eacyclic_email([email], subject, plain_message, html_message, tag="OTP EMAIL")
+    if not sent:
+        print("=================================================")
+        print(f"[OTP DELIVERY FAILED] Target: {email}")
+        print(f"[OTP DELIVERY FAILED] Error: {err}")
+        print("=================================================")
+    return sent, err
+
+
+def dispatch_otp_email_async(email, otp_code):
+    """Send the login OTP email asynchronously (legacy helper)."""
+    subject = f'{otp_code} is your Eacyclic verification code'
+    plain_message = (
+        f'Hello,\n\nYour Eacyclic verification code is: {otp_code}\n\n'
         'This code is valid for 5 minutes. Do not share this code with anyone.'
     )
     html_message = generate_otp_html_email(otp_code)
 
     def _on_fail(err):
         print("=================================================")
-        print(f"[OTP FALLBACK] EMAIL FAILED — OTP FOR {email}: {otp_code}")
+        print(f"[OTP FALLBACK] EMAIL FAILED — Target: {email}")
         print(f"[OTP FALLBACK] Error: {err}")
         print("=================================================")
 
-    print(f"[OTP DISPATCH] Generated OTP for {email}: {otp_code} (Valid for 5 mins)")
     dispatch_email_async([email], subject, plain_message, html_message, tag="OTP EMAIL", on_failure=_on_fail)
 
 

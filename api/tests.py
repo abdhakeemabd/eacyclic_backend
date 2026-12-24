@@ -1,11 +1,14 @@
+import re
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Delivery, Order, Product
+from .models import Delivery, OTPToken, Order, Product
 
 
 @override_settings(
@@ -50,8 +53,43 @@ class StoreWorkflowTests(TestCase):
     def test_otp_login_sends_email_and_returns_token(self):
         resp = self.client.post('/api/auth/send-otp', {'email': 'buyer@example.com'}, format='json')
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data['cooldown'], 30)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn('buyer@example.com', mail.outbox[0].to)
+        match = re.search(r'(\d{6})', mail.outbox[0].subject)
+        self.assertIsNotNone(match)
+        otp1 = match.group(1)
+
+        # Immediate resend enforces cooldown and returns retry_after
+        resp_cooldown = self.client.post('/api/auth/send-otp', {'email': 'buyer@example.com'}, format='json')
+        self.assertEqual(resp_cooldown.status_code, 429)
+        self.assertIn('retry_after', resp_cooldown.data)
+
+        # Simulate cooldown elapsed and resend OTP: must invalidate otp1 and issue a new code
+        OTPToken.objects.filter(email='buyer@example.com').update(
+            created_at=timezone.now() - timedelta(seconds=35)
+        )
+        resp_resend = self.client.post('/api/auth/send-otp', {'email': 'buyer@example.com'}, format='json')
+        self.assertEqual(resp_resend.status_code, 200)
+        self.assertEqual(len(mail.outbox), 2)
+        otp2_match = re.search(r'(\d{6})', mail.outbox[1].subject)
+        self.assertIsNotNone(otp2_match)
+        otp2 = otp2_match.group(1)
+
+        # Old OTP (if different) must be rejected; latest OTP must log user in
+        if otp1 != otp2:
+            bad_verify = self.client.post('/api/auth/verify-otp', {'email': 'buyer@example.com', 'otp': otp1}, format='json')
+            self.assertEqual(bad_verify.status_code, 400)
+
+        good_verify = self.client.post('/api/auth/verify-otp', {'email': 'buyer@example.com', 'otp': otp2}, format='json')
+        self.assertEqual(good_verify.status_code, 200)
+        self.assertIn('token', good_verify.data)
+
+    def test_otp_delivery_failure_rolls_back_token_and_returns_503(self):
+        with patch('api.views.send_otp_email_sync', return_value=(False, 'SMTP blocked')):
+            resp = self.client.post('/api/auth/send-otp', {'email': 'fail@example.com'}, format='json')
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(OTPToken.objects.filter(email='fail@example.com').count(), 0)
 
     def test_guest_order_creation_requires_authentication(self):
         payload = {
