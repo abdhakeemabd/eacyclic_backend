@@ -11,6 +11,8 @@ from datetime import timedelta
 
 import secrets
 import hashlib
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import connection
 from django.http import JsonResponse
 from django.conf import settings
@@ -19,6 +21,7 @@ from .serializers import (ProductSerializer, OrderSerializer, ContactSerializer,
                           UserSerializer, CartSerializer, CartItemSerializer, DeliverySerializer)
 from .india_locations import get_india_locations
 from .emails import (
+    send_otp_email_sync,
     dispatch_otp_email_async,
     dispatch_order_confirmation_email_async,
     dispatch_order_status_email_async,
@@ -430,38 +433,61 @@ class AuthView(views.APIView):
                 email = (request.data.get('email') or '').strip().lower()
                 if not email:
                     return Response({'error': 'Email is required'}, status=status.HTTP_400_BAD_REQUEST)
+                try:
+                    validate_email(email)
+                except ValidationError:
+                    return Response({'error': 'Please enter a valid email address'}, status=status.HTTP_400_BAD_REQUEST)
 
                 now = timezone.now()
-                # Rate limiting / Cooldown check (30 seconds)
-                try:
-                    recent_otp = OTPToken.objects.filter(email=email, created_at__gte=now - timedelta(seconds=30)).first()
-                    if recent_otp:
-                        return Response({'error': 'Please wait 30 seconds before requesting another OTP.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-                except Exception as db_err:
-                    print(f"[OTP DB ERROR] {db_err}")
+                cooldown_seconds = 30
+                # Rate limiting / Cooldown check against active unused OTPs
+                recent_otp = OTPToken.objects.filter(
+                    email=email,
+                    is_used=False,
+                    created_at__gte=now - timedelta(seconds=cooldown_seconds)
+                ).order_by('-created_at').first()
+                if recent_otp:
+                    elapsed = int((now - recent_otp.created_at).total_seconds())
+                    retry_after = max(1, cooldown_seconds - elapsed)
+                    return Response(
+                        {
+                            'error': f'Please wait {retry_after} seconds before requesting another OTP.',
+                            'retry_after': retry_after,
+                        },
+                        status=status.HTTP_429_TOO_MANY_REQUESTS,
+                    )
+
+                # Invalidate any older unused OTPs so each attempt/resend uses a fresh code only
+                OTPToken.objects.filter(email=email, is_used=False).update(is_used=True)
 
                 # Generate cryptographically secure 6-digit OTP
                 otp_code = ''.join([secrets.choice('0123456789') for _ in range(6)])
                 otp_hash_val = hash_otp(otp_code)
                 expires_at = now + timedelta(minutes=5)
 
-                # Save OTP Token in DB
-                try:
-                    OTPToken.objects.create(
-                        email=email,
-                        otp_hash=otp_hash_val,
-                        expires_at=expires_at
-                    )
-                except Exception as create_err:
-                    print(f"[OTP TOKEN CREATE ERROR] {create_err}")
+                otp_token = OTPToken.objects.create(
+                    email=email,
+                    otp_hash=otp_hash_val,
+                    expires_at=expires_at
+                )
 
-                # Send OTP Email asynchronously in background daemon thread (instant HTTP response)
-                dispatch_otp_email_async(email, otp_code)
+                # Send OTP synchronously so failures are reported cleanly instead of silent 200 OK
+                sent, email_err = send_otp_email_sync(email, otp_code)
+                if not sent:
+                    otp_token.delete()
+                    return Response(
+                        {
+                            'error': 'Unable to deliver verification email right now. Please try again in a moment.',
+                            'code': 'EMAIL_SEND_FAILED',
+                        },
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
 
                 resp_data = {
-                    'message': f'OTP code sent to {email}. Please check your inbox.',
+                    'message': f'A new 6-digit verification code was sent to {email}.',
                     'email': email,
-                    'expires_in': 300
+                    'expires_in': 300,
+                    'cooldown': cooldown_seconds,
                 }
                 if settings.DEBUG:
                     resp_data['debug_otp'] = otp_code
@@ -471,33 +497,59 @@ class AuthView(views.APIView):
 
             elif action == 'verify-otp':
                 email = (request.data.get('email') or '').strip().lower()
-                otp_code = (request.data.get('otp') or '').strip()
+                otp_code = ''.join(ch for ch in str(request.data.get('otp') or '') if ch.isdigit())
 
-                if not email or not otp_code:
-                    return Response({'error': 'Email and OTP code are required'}, status=status.HTTP_400_BAD_REQUEST)
+                if not email or len(otp_code) != 6:
+                    return Response(
+                        {'error': 'Email and a 6-digit OTP code are required', 'code': 'INVALID_INPUT'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
                 now = timezone.now()
                 otp_token = OTPToken.objects.filter(email=email, is_used=False).order_by('-created_at').first()
 
                 if not otp_token:
-                    return Response({'error': 'No OTP request found for this email. Please request a new code.'}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response(
+                        {'error': 'No active OTP found for this email. Please resend a new code.', 'code': 'NOT_FOUND'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
                 if otp_token.expires_at < now:
                     otp_token.is_used = True
                     otp_token.save()
-                    return Response({'error': 'OTP code has expired. Please request a new code.'}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response(
+                        {'error': 'OTP code has expired. Please resend a new code.', 'code': 'EXPIRED'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
                 if otp_token.attempts >= 5:
                     otp_token.is_used = True
                     otp_token.save()
-                    return Response({'error': 'Too many failed attempts. Please request a new OTP code.'}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response(
+                        {'error': 'Too many failed attempts. Please resend a new OTP code.', 'code': 'MAX_ATTEMPTS'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
                 # Verify OTP hash
                 if hash_otp(otp_code) != otp_token.otp_hash:
                     otp_token.attempts += 1
+                    if otp_token.attempts >= 5:
+                        otp_token.is_used = True
                     otp_token.save()
-                    remaining_attempts = 5 - otp_token.attempts
-                    return Response({'error': f'Invalid OTP code. {remaining_attempts} attempt(s) remaining.'}, status=status.HTTP_400_BAD_REQUEST)
+                    remaining_attempts = max(0, 5 - otp_token.attempts)
+                    if remaining_attempts == 0:
+                        return Response(
+                            {'error': 'Too many failed attempts. Please resend a new OTP code.', 'code': 'MAX_ATTEMPTS', 'attempts_remaining': 0},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    return Response(
+                        {
+                            'error': f'Invalid OTP code. {remaining_attempts} attempt(s) remaining.',
+                            'code': 'INVALID',
+                            'attempts_remaining': remaining_attempts,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
                 # Valid OTP!
                 otp_token.is_used = True
