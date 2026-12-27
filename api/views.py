@@ -138,7 +138,16 @@ class ProductViewSet(viewsets.ModelViewSet):
             request.user.is_staff or request.user.is_superuser
         )
         if not is_admin:
-            response['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=300'
+            response['Cache-Control'] = 'public, max-age=300, stale-while-revalidate=1800'
+        return response
+
+    def retrieve(self, request, *args, **kwargs):
+        response = super().retrieve(request, *args, **kwargs)
+        is_admin = request.user and request.user.is_authenticated and (
+            request.user.is_staff or request.user.is_superuser
+        )
+        if not is_admin:
+            response['Cache-Control'] = 'public, max-age=300, stale-while-revalidate=1800'
         return response
 
 
