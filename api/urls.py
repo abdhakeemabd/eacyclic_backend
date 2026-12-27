@@ -1,6 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from .views import (ProductViewSet, OrderViewSet, ContactViewSet, DeliveryViewSet, 
+from .views import (ProductViewSet, ProductImageView, OrderViewSet, ContactViewSet, DeliveryViewSet, 
                     CartViewSet, AuthView, UserProfileView, AnalyticsViewSet, 
                     AdminLoginView, AdminLogoutView, AdminLogoutAllView, ChangePasswordView,
                     HealthCheckView, LocationListView)
@@ -18,6 +18,10 @@ urlpatterns = [
     path('health/', HealthCheckView.as_view(), name='api_health_slash'),
     path('locations', LocationListView.as_view(), name='api_locations'),
     path('locations/', LocationListView.as_view(), name='api_locations_slash'),
+    path('products/<int:pk>/image', ProductImageView.as_view(), name='product_image'),
+    path('products/<int:pk>/image/', ProductImageView.as_view(), name='product_image_slash'),
+    path('products/<int:pk>/gallery/<int:idx>', ProductImageView.as_view(), name='product_gallery_image'),
+    path('products/<int:pk>/gallery/<int:idx>/', ProductImageView.as_view(), name='product_gallery_image_slash'),
     path('', include(router.urls)),
     
     # Cart custom paths

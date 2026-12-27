@@ -22,6 +22,35 @@ class ProductSerializer(serializers.ModelSerializer):
         val = ret.get('old_price') if ret.get('old_price') is not None else ret.get('oldPrice')
         ret['old_price'] = val
         ret['oldPrice'] = val
+
+        # Never dump giant raw base64 data URIs inside product list/detail JSON.
+        # Serve them via the fast, cacheable binary image endpoints instead.
+        request = self.context.get('request')
+        def _abs_url(path):
+            if request:
+                try:
+                    return request.build_absolute_uri(path)
+                except Exception:
+                    pass
+            return f'https://eacyclic-backend.onrender.com{path}'
+
+        raw_img = getattr(instance, 'image_url', None) or ''
+        if isinstance(raw_img, str) and raw_img.startswith('data:image/'):
+            ret['image_url'] = _abs_url(f'/api/products/{instance.id}/image')
+
+        raw_gallery = getattr(instance, 'gallery', None)
+        if isinstance(raw_gallery, list) and len(raw_gallery) > 0:
+            new_gallery = []
+            for idx, item in enumerate(raw_gallery):
+                if isinstance(item, str) and item.startswith('data:image/'):
+                    if raw_img and item == raw_img:
+                        new_gallery.append(ret['image_url'])
+                    else:
+                        new_gallery.append(_abs_url(f'/api/products/{instance.id}/gallery/{idx}'))
+                else:
+                    new_gallery.append(item)
+            ret['gallery'] = new_gallery
+
         return ret
 
 class DeliverySerializer(serializers.ModelSerializer):
