@@ -151,6 +151,53 @@ class ProductViewSet(viewsets.ModelViewSet):
         return response
 
 
+import base64
+import re
+from django.http import HttpResponse
+
+
+def _decode_data_uri_response(data_uri):
+    """Decode a data:image/...;base64,... URI into a binary cacheable HTTP response."""
+    if not isinstance(data_uri, str) or not data_uri.startswith('data:image/'):
+        return None
+    match = re.match(r'^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$', data_uri, re.DOTALL)
+    if not match:
+        return None
+    content_type = match.group(1)
+    try:
+        raw_bytes = base64.b64decode(match.group(2))
+    except Exception:
+        return None
+    response = HttpResponse(raw_bytes, content_type=content_type)
+    response['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
+
+
+class ProductImageView(views.APIView):
+    """Serve base64-stored product images as fast binary HTTP responses."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk, idx=None):
+        try:
+            product = Product.objects.only('id', 'image_url', 'gallery', 'isActive').get(pk=pk)
+        except Product.DoesNotExist:
+            return Response({'error': 'Product not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        if idx is None:
+            data_uri = product.image_url or ''
+        else:
+            gallery = product.gallery if isinstance(product.gallery, list) else []
+            if idx < 0 or idx >= len(gallery):
+                return Response({'error': 'Image not found'}, status=status.HTTP_404_NOT_FOUND)
+            data_uri = gallery[idx]
+
+        img_resp = _decode_data_uri_response(data_uri)
+        if img_resp is not None:
+            return img_resp
+        return Response({'error': 'Image not stored as binary data'}, status=status.HTTP_404_NOT_FOUND)
+
+
 class ContactViewSet(viewsets.ModelViewSet):
     queryset = Contact.objects.all().order_by('-created_at')
     serializer_class = ContactSerializer
