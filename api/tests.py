@@ -248,3 +248,6 @@ class ProductDataTests(TestCase):
         client.force_authenticate(user)
         self.assertEqual(client.post(f'/api/orders/{order.id}/reorder').status_code, 200)
         self.assertEqual(user.cart.items.get().product_id, right.id)
+
+    def test_new_products_never_reuse_redirected_ids(self):
+        self.assertGreater(self.make().id, 100)
