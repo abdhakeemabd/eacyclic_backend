@@ -205,3 +205,46 @@ class StoreWorkflowTests(TestCase):
         self.assertEqual(resp.data['added_count'], 1)
         self.assertEqual(len(resp.data['cart']['items']), 1)
         self.assertEqual(resp.data['cart']['items'][0]['quantity'], 2)
+
+
+class ProductDataTests(TestCase):
+    def make(self, **kwargs):
+        return Product.objects.create(name='Item', description='x', price=100, category='x', **kwargs)
+
+    def run_cleanup(self):
+        from importlib import import_module
+        from django.apps import apps
+        import_module('api.migrations.0013_remove_placeholder_options').remove_placeholder_options(apps, None)
+
+    def test_placeholder_options_are_removed(self):
+        perfume = self.make(sizes=['50 ml', '100 ml', '200 ml'], colors=['Eau de Parfum', 'Intense Oud', 'Fresh Citrus'])
+        dress = self.make(sizes=['S', 'M', 'L', 'XL', 'XXL'], colors=['Red', 'Green', 'Blue', 'Violet', 'Orange', 'Black', 'White'])
+        self.run_cleanup()
+        perfume.refresh_from_db()
+        dress.refresh_from_db()
+        self.assertEqual((perfume.sizes, perfume.colors), ([], []))
+        self.assertEqual((dress.sizes, dress.colors), (['S', 'M', 'L', 'XL', 'XXL'], []))
+
+    def test_real_options_are_kept(self):
+        bed = self.make(
+            sizes=['6.25 x 5 ft', '6.25 x 6 ft'], colors=['Akeshya Wood', 'Teak Wood', 'Walnut Finish'],
+            variants=[{'size': '6.25 x 5 ft', 'price': 14000}, {'size': '6.25 x 6 ft', 'price': 19000}],
+        )
+        custom = self.make(sizes=['10 ml'], colors=['Amber'])
+        self.run_cleanup()
+        bed.refresh_from_db()
+        custom.refresh_from_db()
+        self.assertEqual(len(bed.colors), 3)
+        self.assertEqual(len(bed.variants), 2)
+        self.assertEqual((custom.sizes, custom.colors), (['10 ml'], ['Amber']))
+
+    def test_reorder_uses_product_name_over_outdated_id(self):
+        wrong = Product.objects.create(name='Chain', description='x', price=1, category='x')
+        right = Product.objects.create(name='Flashlight', description='x', price=2, category='x')
+        user = User.objects.create_user('buyer', 'buyer@example.com', 'pw')
+        order = Order.objects.create(id=1, user=user, customer_name='B', customer_phone='1', shipping_address='x', total=2, subtotal=2)
+        order.items.create(product_id=wrong.id, product_name='Flashlight', price=2)
+        client = APIClient()
+        client.force_authenticate(user)
+        self.assertEqual(client.post(f'/api/orders/{order.id}/reorder').status_code, 200)
+        self.assertEqual(user.cart.items.get().product_id, right.id)

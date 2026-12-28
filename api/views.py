@@ -279,11 +279,13 @@ class OrderViewSet(viewsets.ModelViewSet):
         cart, _ = Cart.objects.get_or_create(user=request.user)
         added_count = 0
         for item in order.items.all():
+            # Match by name first: older orders can hold an ID that belongs to another product.
             product = None
-            if item.product_id:
+            if item.product_name:
+                matches = Product.objects.filter(name__iexact=item.product_name, isActive=True)
+                product = matches.filter(id=item.product_id).first() or matches.first()
+            if not product and item.product_id:
                 product = Product.objects.filter(id=item.product_id, isActive=True).first()
-            if not product and item.product_name:
-                product = Product.objects.filter(name__iexact=item.product_name, isActive=True).first()
             if product:
                 cart_item, created = CartItem.objects.get_or_create(
                     cart=cart,
