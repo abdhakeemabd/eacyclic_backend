@@ -8,7 +8,7 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ('name', 'brand', 'gtin', 'description', 'category')
     fieldsets = (
         ('Basic Information', {
-            'fields': ('name', 'brand', 'gtin', 'category', 'description', 'stock')
+            'fields': ('name', 'brand', 'gtin', 'seller_name', 'country_of_origin', 'category', 'description', 'stock')
         }),
         ('Pricing & Discount', {
             'fields': ('price', 'old_price', 'discount'),

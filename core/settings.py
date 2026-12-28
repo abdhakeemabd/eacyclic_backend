@@ -249,3 +249,7 @@ REST_FRAMEWORK = {
     ],
     'EXCEPTION_HANDLER': 'api.views.custom_exception_handler',
 }
+
+
+if not DEBUG:
+    SECURE_HSTS_SECONDS = 31536000
