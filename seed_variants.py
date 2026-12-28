@@ -46,8 +46,8 @@ def seed_variants():
             sizes = ['Single Pack', 'Pack of 3 (Value)', 'Pack of 5 (Family)']
             colors = ['Classic Original', 'Herbal Gold', 'Aloe Fresh']
         else:
-            sizes = ['Standard Edition', 'Deluxe Edition']
-            colors = ['Classic', 'Special Edition']
+            print(f"Skipping product [{p.id}] '{p.name}': no category-specific variants defined")
+            continue
 
         p.sizes = sizes
         p.colors = colors
@@ -55,7 +55,7 @@ def seed_variants():
         updated += 1
         print(f"Updated product [{p.id}] '{p.name}': sizes={sizes}, colors={colors}")
 
-    print(f"\nSuccessfully seeded variants for all {updated} products in the database!")
+    print(f"\nSuccessfully seeded variants for {updated} products in the database!")
 
 if __name__ == '__main__':
     seed_variants()

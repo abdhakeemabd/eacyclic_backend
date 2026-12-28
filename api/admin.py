@@ -3,12 +3,12 @@ from .models import Product, Order, OrderItem, Contact, UserProfile, Cart, CartI
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ('name', 'category', 'price', 'old_price', 'stock', 'discount', 'created_at')
+    list_display = ('name', 'brand', 'category', 'price', 'old_price', 'stock', 'discount', 'created_at')
     list_filter = ('category', 'isActive', 'freeShipping')
-    search_fields = ('name', 'description', 'category')
+    search_fields = ('name', 'brand', 'gtin', 'description', 'category')
     fieldsets = (
         ('Basic Information', {
-            'fields': ('name', 'category', 'description', 'stock')
+            'fields': ('name', 'brand', 'gtin', 'category', 'description', 'stock')
         }),
         ('Pricing & Discount', {
             'fields': ('price', 'old_price', 'discount'),
