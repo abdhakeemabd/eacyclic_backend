@@ -2,6 +2,8 @@ from django.db import models
 
 class Product(models.Model):
     name = models.CharField(max_length=255)
+    brand = models.CharField(max_length=120, blank=True, default='', verbose_name="Brand Name")
+    gtin = models.CharField(max_length=32, blank=True, default='', verbose_name="Barcode / GTIN")
     description = models.TextField()
     price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name="Selling Price (₹)")
     old_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="MRP / Old Price (₹)")
